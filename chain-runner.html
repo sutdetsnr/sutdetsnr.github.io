@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>ASCII Chain Runner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful night arcade, terse
+   IDEA: a terminal screen that is itself the game, every pixel a character
+   PICTURE: the ASCII world - pine forest, grapple anchors, stick runner on a chain
+   COLOUR and TYPE: deep night blue, cyan chain, warm yellow highlight; JetBrains Mono
+   LAYOUT: modest title, game screen fills the width, big touch buttons below */
+:root{color-scheme:dark;--bg:#060d1c;--ink:#dfe9ff;--cy:#63f1ff;--yl:#ffd76a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:radial-gradient(120% 80% at 50% 0%,#12305c 0%,#0a1a36 45%,var(--bg) 100%);color:var(--ink);
+  font:15px/1.4 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;overflow:hidden;
+  display:flex;flex-direction:column;align-items:center;padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom));gap:10px;
+  -webkit-user-select:none;user-select:none;touch-action:none}
+h1{margin:0;font-size:clamp(18px,3.6vw,28px);font-weight:800;letter-spacing:.02em;line-height:1.05;text-align:center}
+h1 span{color:var(--cy)}
+#wrap{flex:1;width:100%;display:flex;align-items:center;justify-content:center}
+#scr{margin:0;padding:6px 8px;border:1px solid #1f3d6b;border-radius:10px;background:linear-gradient(#0b1f42,#0a1830 60%,#081226);
+  box-shadow:0 0 0 1px #0a1427 inset,0 20px 60px #0008,0 0 40px #63f1ff14;line-height:1.15;white-space:pre;cursor:crosshair;
+  font-family:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;font-weight:500;overflow:hidden}
+#pad{display:flex;gap:10px;width:100%;max-width:720px}
+#pad button{flex:1;min-height:56px;font:800 15px 'JetBrains Mono',monospace;border-radius:12px;border:1px solid #2b5a8f;
+  background:#0e2547;color:var(--ink);touch-action:none}
+#pad button:active,#pad button.on{background:#1b4a80;border-color:var(--cy);color:var(--cy)}
+#pad #rel{color:var(--yl)}
+button:focus-visible{outline:2px solid var(--yl);outline-offset:2px}
+.a{color:var(--cy)}.y{color:var(--yl);font-weight:800}.d{color:#2f5d8a}.s{color:#4d6f9e}.t{color:#173f5e}.t2{color:#1d5272}
+.p{color:#63c7ff}.p2{color:#1f5a8a}.w{color:#2a6fb0}.w2{color:#4fa3e0}.h{color:#f4f7ff;font-weight:800}.r{color:#ff5a6a;font-weight:800}
+.u{color:#8fb3e0}.f{color:#ffb35a}
+@media (hover:hover) and (pointer:fine){#pad{display:none}}
+</style>
+</head>
+<body>
+<h1>Stick Hero <span>Chain Runner</span> · ASCII</h1>
+<div id="wrap"><pre id="scr" aria-label="ASCII grapple game"></pre></div>
+<div id="pad"><button id="hook">HOOK ▲</button><button id="pull">HOLD PULL</button><button id="rel">RELEASE</button></div>
+<script>
+{
+const scr=document.getElementById('scr');
+const R=28,G=R-6,WATER=R-4;            // rows, platform top row, first water row
+let C=80;                               // columns (fit to screen)
+const GRAV=70,WALK=9,RANGE=42,MIN_ROPE=6,REEL=34;
+let hero,plats,anchors,camX,genX,state,score,best=0,toast='',toastT=0,status='',parts=[],t=0,pulling=false,helpT=0;
+try{best=+localStorage.getItem('ascii-chain-best')||0}catch(e){}
+
+function fit(){
+  const w=innerWidth-24,h=innerHeight-(matchMedia('(hover:hover) and (pointer:fine)').matches?80:150);
+  let fs=Math.min(h/(R*1.15),22);
+  fs=Math.max(fs,7);
+  C=Math.max(44,Math.min(120,Math.floor(w/(fs*0.6)-1)));
+  if(C*fs*0.6>w)fs=w/(C*0.6+1);
+  scr.style.fontSize=fs+'px';
+}
+addEventListener('resize',fit);fit();
+
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const hash=n=>{n=Math.sin(n*127.1+311.7)*43758.5453;return n-Math.floor(n)};
+
+function reset(){
+  hero={x:8,y:(G*2-1)-4,vx:0,vy:0,grounded:true,anchor:null,rope:0,dead:false};
+  plats=[{x0:-20,x1:40}];anchors=[];genX=40;camX=0;score=0;parts=[];
+  gen();
+  setStatus('CLICK / TAP AN ANCHOR TO GRAPPLE');
+}
+function gen(){
+  while(genX<camX+C*2+40){
+    const lv=Math.min(1,score/600);
+    const gap=Math.round(rnd(7,11+lv*12));
+    const len=Math.round(rnd(14-lv*6,30-lv*14));
+    const ax=genX+gap*rnd(.35,.65);
+    anchors.push({x:ax,y:rnd(5,G-9)*2});
+    if(Math.random()<.6)anchors.push({x:genX+gap+len*rnd(.3,.8),y:rnd(4,G-10)*2});
+    plats.push({x0:genX+gap,x1:genX+gap+len});
+    genX+=gap+len;
+  }
+  plats=plats.filter(p=>p.x1>camX-20);
+  anchors=anchors.filter(a=>a.x>camX-20);
+}
+function setStatus(s){status=s}
+function showToast(s){toast=s;toastT=1.3}
+function burst(x,y,cls,n){for(let i=0;i<n;i++){const a=rnd(0,6.28),v=rnd(8,30);parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v*1.6,l:rnd(.3,.7),c:cls})}}
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+
+function bestTarget(){
+  let b=null,bs=1e9;
+  for(const a of anchors){
+    if(a===hero.anchor)continue;
+    const d=dist(a,hero);if(d>RANGE)continue;
+    const s=d-(a.x-hero.x)*1.2+(a.x<hero.x-2?60:0);
+    if(s<bs){bs=s;b=a}
+  }
+  return b;
+}
+function attach(a){
+  if(!a){showToast('NO ANCHOR IN RANGE');return}
+  const d=dist(a,hero);
+  if(d>RANGE){showToast('ANCHOR OUT OF RANGE');return}
+  hero.anchor=a;hero.rope=Math.max(MIN_ROPE,d);hero.grounded=false;
+  burst(a.x,a.y,'a',16);showToast('CHAIN ATTACHED');setStatus('HOLD PULL TO REEL IN · RELEASE TO SWING');
+}
+function detach(){
+  if(!hero.anchor)return;
+  burst(hero.x,hero.y,'y',8);hero.anchor=null;
+  if(hero.vx<14)hero.vx+=4;hero.vy-=6;
+  setStatus('GLIDING · TAP ANOTHER ANCHOR');showToast('CHAIN RELEASED');
+}
+
+function step(dt){
+  t+=dt;
+  if(state!=='play')return;
+  const h=hero;
+  if(h.grounded){
+    h.vx+=(WALK-h.vx)*Math.min(1,dt*3);h.x+=h.vx*dt;
+    const on=plats.find(p=>h.x>=p.x0&&h.x<=p.x1);
+    if(!on){h.grounded=false;setStatus('FALLING! GRAPPLE NOW')}
+  }else{
+    const px=h.x;
+    h.vy+=GRAV*dt;
+    if(!h.anchor){h.vx*=1-dt*.05}
+    h.x+=h.vx*dt;h.y+=h.vy*dt;
+    if(h.anchor){
+      if(pulling)h.rope=Math.max(MIN_ROPE,h.rope-REEL*dt);
+      const dx=h.x-h.anchor.x,dy=h.y-h.anchor.y,l=Math.hypot(dx,dy);
+      if(l>h.rope){
+        const nx=dx/l,ny=dy/l;h.x=h.anchor.x+nx*h.rope;h.y=h.anchor.y+ny*h.rope;
+        const vr=h.vx*nx+h.vy*ny;if(vr>0){h.vx-=vr*nx;h.vy-=vr*ny}
+      }
+    }
+    if(h.y<2){h.y=2;if(h.vy<0)h.vy=0}
+    const feet=h.y+4,top=G*2-1;
+    for(const p of plats){
+      if(h.x>=p.x0&&h.x<=p.x1){
+        if(feet>=top&&feet<=top+3&&h.vy>=0&&!(h.anchor&&pulling)){
+          h.y=top-4;h.vy=0;h.grounded=true;h.anchor=null;
+          burst(h.x,top+1,'p',6);setStatus('RUNNING · GRAPPLE BEFORE THE GAP');
+        }else if(feet>top+3&&(px<p.x0||px>p.x1)){h.x=px<p.x0?p.x0-.01:p.x1+.01;h.vx=0}
+      }
+    }
+    if(feet>=WATER*2){die()}
+  }
+  for(const p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=GRAV*.6*dt;p.l-=dt}
+  parts=parts.filter(p=>p.l>0);
+  camX+=(h.x-C*.32-camX)*Math.min(1,dt*4);
+  score=Math.max(score,Math.floor(h.x-8));
+  if(toastT>0)toastT-=dt;
+  gen();
+}
+function die(){
+  state='over';burst(hero.x,WATER*2,'w2',24);hero.anchor=null;
+  if(score>best){best=score;try{localStorage.setItem('ascii-chain-best',best)}catch(e){}}
+  setStatus('SPLASH!');
+}
+
+/* ---------- ASCII renderer ---------- */
+let ch,cl;
+function put(c,r,s,k){r=Math.round(r);if(r<0||r>=R)return;c=Math.round(c);
+  for(let i=0;i<s.length;i++){const x=c+i;if(x<0||x>=C)continue;if(s[i]===' '&&k!=='!')continue;ch[r][x]=s[i];cl[r][x]=k==='!'?'':k}}
+function text(c,r,s,k){for(let i=0;i<s.length;i++){const x=c+i;if(x>=0&&x<C){ch[r][x]=s[i];cl[r][x]=k}}}
+const sx=x=>x-camX,sy=y=>y/2;
+
+function render(){
+  ch=[];cl=[];for(let r=0;r<R;r++){ch.push(Array(C).fill(' '));cl.push(Array(C).fill(''))}
+  // stars
+  const sc=camX*.1;
+  for(let r=2;r<12;r++)for(let c=0;c<C;c++){const n=hash(Math.floor(c+sc)*31+r*7);
+    if(n<.025)put(c,r,n<.006&&Math.sin(t*3+c)>.3?'*':'.','s')}
+  // far hills
+  const hc=camX*.25;
+  for(let c=0;c<C;c++){const wx=c+hc,hh=Math.round(3+2*Math.sin(wx*.07)+1.5*Math.sin(wx*.19));
+    for(let k=0;k<hh;k++)put(c,G-1-k,k===hh-1?'_':' ','t')}
+  // pine trees parallax
+  const tc=camX*.5;
+  for(let i=Math.floor(tc/7)-2;i<Math.floor((tc+C)/7)+2;i++){
+    const n=hash(i);if(n<.35)continue;
+    const x=i*7+Math.round(n*4)-tc,big=n>.75,k=big?'t2':'t';
+    const base=G-1,tr=big?['  ^  ',' /^\\ ','//^\\\\','/^^^\\','  |  ']:['  ^  ',' /^\\ ','/^^^\\','  |  '];
+    tr.forEach((s,j)=>put(x-2,base-tr.length+1+j,s,k));
+  }
+  // water
+  for(let r=WATER;r<R-1;r++)for(let c=0;c<C;c++){const w=Math.sin((c+camX)*.5+t*3+r*2);put(c,r,w>.6?'~':w<-.7?'-':'~',w>.3?'w2':'w')}
+  // platforms
+  for(const p of plats){
+    const a=Math.round(sx(p.x0)),b=Math.round(sx(p.x1));
+    for(let c=a;c<=b;c++){put(c,G,c===a||c===b?'+':'=','p');put(c,G+1,c===a||c===b?'|':'#','p2');
+      if((c-a)%6===2||c===a||c===b)for(let r=G+2;r<WATER;r++)put(c,r,'|','p2')}
+  }
+  // anchors + target
+  const tgt=state==='play'?bestTarget():null;
+  for(const a of anchors){
+    const c=sx(a.x),r=sy(a.y),inR=dist(a,hero)<=RANGE;
+    if(a===hero.anchor){put(c-1,r,'{@}','y')}
+    else if(a===tgt){put(c-1,r,(t*4|0)%2?'[@]':'[o]','y');put(c-3,r-1,'GRAPPLE','y')}
+    else put(c-1,r,inR?'(@)':'(o)',inR?'a':'d');
+  }
+  // chain
+  const h=hero,hx=sx(h.x),hy=sy(h.y);
+  if(h.anchor){
+    const ax=sx(h.anchor.x),ay=sy(h.anchor.y),dx=ax-hx,dy=ay-hy;
+    const glyph=Math.abs(dx)>2.2*Math.abs(dy)?'-':Math.abs(dy)>1.6*Math.abs(dx)?'|':(dx*dy>0?'\\':'/');
+    const n=Math.ceil(Math.max(Math.abs(dx),Math.abs(dy)));
+    for(let i=1;i<n;i++){const c=hx+dx*i/n,r=hy+dy*i/n;put(c,r,i%3===0?'o':glyph,pulling?'y':'a')}
+  }
+  // hero
+  if(state!=='over'){
+    let pose;
+    if(h.grounded){const f=(t*10|0)%4;pose=[' o ','/|\\',['/ \\',' |\\',' /|',' |\\'][f]]}
+    else if(h.anchor){const left=h.anchor.x<h.x;pose=[left?'\\o ':' o/',left?' |\\':'/| ',h.vx>3?' /\\':'/ \\']}
+    else pose=['\\o/',' | ',h.vy<0?'/ \\':'| |'];
+    put(hx-1,hy,pose[0],'h');put(hx-1,hy+1,pose[1],'h');put(hx-1,hy+2,pose[2],'h');
+  }
+  for(const p of parts)put(sx(p.x),sy(p.y),p.l>.35?'*':'.',p.c);
+  // HUD
+  text(1,0,'CHAIN RUNNER','a');text(14,0,' · GRAPPLE · SWING · GLIDE'.slice(0,Math.max(0,C-34)),'u');
+  const hud=`DIST ${score}m  BEST ${best}m`;text(C-hud.length-1,0,hud,'y');
+  text(Math.max(0,(C-status.length)>>1),1,status.slice(0,C),'u');
+  if(toastT>0){const s=`[ ${toast} ]`;text((C-s.length)>>1,3,s,'y')}
+  const help=C>70?'CLICK AN ANCHOR TO GRAPPLE · SPACE TO PULL · E TO RELEASE · F AUTO-HOOK':'TAP ANCHOR = HOOK · HOLD PULL · RELEASE';
+  text(Math.max(0,(C-help.length)>>1),R-1,help.slice(0,C),'d');
+  if(state==='title')box(['STICK HERO  ~  CHAIN RUNNER','','      \\o/        (@)','       |    ----/','      / \\  /','','HOOK  ·  SWING  ·  RELEASE  ·  LAND','','[ CLICK / TAP / SPACE TO START ]']);
+  if(state==='over')box(['G A M E   O V E R','',`distance  ${score} m`,`best      ${best} m`,'','[ TAP / R TO RUN AGAIN ]']);
+  // to HTML
+  let out='';
+  for(let r=0;r<R;r++){let cur=null,buf='';
+    for(let c=0;c<C;c++){const k=cl[r][c];if(k!==cur){if(buf)out+=cur?`<span class="${cur}">${esc(buf)}</span>`:esc(buf);buf='';cur=k}buf+=ch[r][c]}
+    if(buf)out+=cur?`<span class="${cur}">${esc(buf)}</span>`:esc(buf);out+='\n'}
+  scr.innerHTML=out;
+}
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+function box(lines){
+  const w=Math.min(C-2,Math.max(...lines.map(l=>l.length))+6),x=(C-w)>>1,y=((R-lines.length)>>1)-2;
+  text(x,y,'+'+'-'.repeat(w-2)+'+','a');
+  lines.forEach((l,i)=>{text(x,y+1+i,'|'+' '.repeat(w-2)+'|','a');text(x+((w-l.length)>>1),y+1+i,l,i===0?'y':l.startsWith('[')?'f':'h')});
+  text(x,y+1+lines.length,'+'+'-'.repeat(w-2)+'+','a');
+}
+
+/* ---------- input ---------- */
+function start(){reset();state='play';helpT=0}
+function cellAt(e){const b=scr.getBoundingClientRect(),cw=(b.width-16)/C,rh=(b.height-12)/R;
+  return{x:(e.clientX-b.left-8)/cw+camX,y:((e.clientY-b.top-6)/rh)*2}}
+scr.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  if(state!=='play'){start();return}
+  const p=cellAt(e);let b=null,bd=1e9;
+  for(const a of anchors){const d=dist(a,p);if(d<bd){bd=d;b=a}}
+  if(b&&b===hero.anchor){detach();return}
+  if(b&&bd<14)attach(b);else attach(bestTarget());
+});
+addEventListener('keydown',e=>{
+  if(e.repeat&&e.code!=='Space')return;
+  if(state!=='play'){if(['Space','Enter','KeyR','KeyF'].includes(e.code)){e.preventDefault();start()}return}
+  if(e.code==='Space'){e.preventDefault();if(!hero.anchor&&!e.repeat)attach(bestTarget());pulling=true}
+  if(e.code==='KeyE'||e.code==='ShiftLeft')detach();
+  if(e.code==='KeyF'||e.code==='Enter')attach(bestTarget());
+});
+addEventListener('keyup',e=>{if(e.code==='Space')pulling=false});
+const pull=document.getElementById('pull');
+const setPull=v=>{pulling=v;pull.classList.toggle('on',v)};
+pull.addEventListener('pointerdown',e=>{e.preventDefault();if(state!=='play'){start();return}if(!hero.anchor)attach(bestTarget());setPull(true)});
+['pointerup','pointercancel','pointerleave'].forEach(ev=>pull.addEventListener(ev,()=>setPull(false)));
+document.getElementById('hook').addEventListener('pointerdown',e=>{e.preventDefault();if(state!=='play'){start();return}attach(bestTarget())});
+document.getElementById('rel').addEventListener('pointerdown',e=>{e.preventDefault();if(state!=='play'){start();return}detach()});
+
+reset();state='title';
+let last=performance.now();
+function loop(now){
+  let dt=Math.min(.05,(now-last)/1000);last=now;
+  while(dt>0){const s=Math.min(dt,1/120);step(s);dt-=s}
+  render();requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
